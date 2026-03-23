@@ -12,51 +12,69 @@ import (
 	"github.com/joho/godotenv"
 )
 
-var db *sql.DB
+// App holds shared dependencies — easy to extend later
+type App struct {
+	db *sql.DB
+}
 
 func main() {
-	var err error
-
 	if err := godotenv.Load(); err != nil {
-		log.Println("no .env file found, using environment variables")
+		log.Println("no .env file, using environment variables")
 	}
-	db, err = initDB()
 
+	app, err := newApp()
 	if err != nil {
-		log.Fatalf("failed to connect to database: %v", err)
+		log.Fatalf("init: %v", err)
 	}
-	defer db.Close()
-	log.Println("connected to postgres")
-
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprintln(w, "SkillsDatabase is running.")
-	})
-
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		if err := db.Ping(); err != nil {
-			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprintln(w, "ok")
-	})
-
-	addr := ":" + envOrDefault("PORT", "8080")
+	defer app.db.Close()
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
+		Addr:              ":" + envOrDefault("PORT", "8080"),
+		Handler:           app.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	log.Printf("listening on http://localhost%s", addr)
+	log.Printf("listening on http://localhost%s", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("server error: %v", err)
+		log.Fatalf("server: %v", err)
 	}
 }
+
+// newApp wires up all dependencies
+func newApp() (*App, error) {
+	db, err := initDB()
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return &App{db: db}, nil
+}
+
+// routes defines all paths in one place
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /", a.handleIndex)
+	mux.HandleFunc("GET /health", a.handleHealth)
+
+	return mux
+}
+
+// --- Handlers ---
+
+func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintln(w, "SkillsDatabase is running.")
+}
+
+func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if err := a.db.Ping(); err != nil {
+		http.Error(w, "database unreachable", http.StatusServiceUnavailable)
+		return
+	}
+	fmt.Fprintln(w, "ok")
+}
+
+// --- DB ---
 
 func initDB() (*sql.DB, error) {
 	dsn := envOrDefault("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/skillsdb?sslmode=disable")
@@ -66,19 +84,20 @@ func initDB() (*sql.DB, error) {
 		return nil, fmt.Errorf("sql.Open: %w", err)
 	}
 
-	// Connection pool tuning
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(1 * time.Minute)
 
-	// Verify the connection is actually reachable
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("db.Ping: %w", err)
 	}
 
+	log.Println("connected to postgres")
 	return db, nil
 }
+
+// --- Helpers ---
 
 func envOrDefault(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
