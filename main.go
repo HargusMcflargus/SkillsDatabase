@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -25,8 +25,14 @@ type App struct {
 type User struct {
 	ID          string    `json:"id"`
 	Email       string    `json:"email"`
-	DisplayName string    `json:"displayName"`
+	DisplayName string    `json:"display_name"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Skill struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func main() {
@@ -73,7 +79,12 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /users", a.handleUsersCreate)
 	mux.HandleFunc("GET /users/", a.handleUserGet)
 	mux.HandleFunc("PUT /users/", a.handleUserUpdate)
-	
+
+	// Skills Management
+	mux.HandleFunc("GET /skills", a.handleSkillsList)
+	mux.HandleFunc("POST /skills", a.handleSkillsCreate)
+	mux.HandleFunc("GET /skills/", a.handleSkillGet)
+	mux.HandleFunc("PUT /skills/", a.handleSkillUpdate)
 
 	return mux
 }
@@ -172,7 +183,7 @@ func (a *App) handleUsersCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleUserGet(w http.ResponseWriter, r *http.Request) {
-	id, err := userIDFromPath(r.URL.Path)
+	id, err := resourceIDFromPath(r.URL.Path, "/users/")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -201,7 +212,7 @@ func (a *App) handleUserGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
-	id, err := userIDFromPath(r.URL.Path)
+	id, err := resourceIDFromPath(r.URL.Path, "/users/")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -242,14 +253,160 @@ func (a *App) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(u)
 }
 
-func userIDFromPath(path string) (string, error) {
-	const prefix = "/users/"
+type skillUpsertRequest struct {
+	Name string `json:"name"`
+}
+
+func (a *App) handleSkillsList(w http.ResponseWriter, r *http.Request) {
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	rows, err := a.db.QueryContext(ctx, `
+		SELECT id::text, name, created_at
+		FROM skills
+		ORDER BY created_at DESC
+		LIMIT $1 OFFSET $2
+	`, limit, offset)
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	skills := make([]Skill, 0)
+	for rows.Next() {
+		var s Skill
+		if err := rows.Scan(&s.ID, &s.Name, &s.CreatedAt); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		skills = append(skills, s)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, "rows error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(skills)
+}
+
+func (a *App) handleSkillsCreate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	var req skillUpsertRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		http.Error(w, "`name` is required", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var s Skill
+	err := a.db.QueryRowContext(ctx, `
+		INSERT INTO skills (name)
+		VALUES ($1)
+		RETURNING id::text, name, created_at
+	`, req.Name).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	if err != nil {
+		http.Error(w, "insert failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(s)
+}
+
+func (a *App) handleSkillGet(w http.ResponseWriter, r *http.Request) {
+	id, err := resourceIDFromPath(r.URL.Path, "/skills/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var s Skill
+	err = a.db.QueryRowContext(ctx, `
+		SELECT id::text, name, created_at
+		FROM skills
+		WHERE id = $1
+	`, id).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "skill not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(s)
+}
+
+func (a *App) handleSkillUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := resourceIDFromPath(r.URL.Path, "/skills/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	var req skillUpsertRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		http.Error(w, "`name` is required", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var s Skill
+	err = a.db.QueryRowContext(ctx, `
+		UPDATE skills
+		SET name = $1
+		WHERE id = $2
+		RETURNING id::text, name, created_at
+	`, req.Name, id).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "skill not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "update failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(s)
+}
+
+func resourceIDFromPath(path, prefix string) (string, error) {
 	if !strings.HasPrefix(path, prefix) {
-		return "", fmt.Errorf("invalid users path")
+		return "", fmt.Errorf("invalid path")
 	}
 	id := strings.Trim(strings.TrimPrefix(path, prefix), "/")
 	if id == "" {
-		return "", fmt.Errorf("missing user id")
+		return "", fmt.Errorf("missing resource id")
 	}
 	return id, nil
 }
