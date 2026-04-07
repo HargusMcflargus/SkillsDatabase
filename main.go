@@ -39,6 +39,17 @@ type Skill struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type UserSkill struct {
+	UserID      string    `json:"user_id"`
+	SkillID     string    `json:"skill_id"`
+	SkillName   string    `json:"skill_name,omitempty"`   // populated on /users/{id}/skills
+	UserEmail   string    `json:"user_email,omitempty"`   // populated on /skills/{id}/users
+	DisplayName string    `json:"display_name,omitempty"` // populated on /skills/{id}/users
+	Proficiency *int      `json:"proficiency"`
+	Version     int64     `json:"version"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 func main() {
 	if err := godotenv.Load(); err != nil {
 		log.Println("no .env file, using environment variables")
@@ -88,16 +99,38 @@ func (a *App) routes() http.Handler {
 	// User Management (Protected)
 	mux.HandleFunc("POST /users", a.handleUsersCreate)
 	mux.HandleFunc("GET /users", a.authMiddleware(a.handleUsersList))
-	mux.HandleFunc("GET /users/", a.authMiddleware(a.handleUserGet))
+	mux.HandleFunc("GET /users/", a.authMiddleware(a.routeUsers)) // handles /{id} and /{id}/skills
 	mux.HandleFunc("PUT /users/", a.authMiddleware(a.handleUserUpdate))
 
 	// Skills Management (Protected)
 	mux.HandleFunc("GET /skills", a.authMiddleware(a.handleSkillsList))
 	mux.HandleFunc("POST /skills", a.authMiddleware(a.handleSkillsCreate))
-	mux.HandleFunc("GET /skills/", a.authMiddleware(a.handleSkillGet))
+	mux.HandleFunc("GET /skills/", a.authMiddleware(a.routeSkills)) // handles /{id} and /{id}/users
 	mux.HandleFunc("PUT /skills/", a.authMiddleware(a.handleSkillUpdate))
 
 	return mux
+}
+
+// Re-routing
+
+func (a *App) routeUsers(w http.ResponseWriter, r *http.Request) {
+	// /users/{id}/skills
+	if strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/skills") {
+		a.handleUserSkillsList(w, r)
+		return
+	}
+	// /users/{id}
+	a.handleUserGet(w, r)
+}
+
+func (a *App) routeSkills(w http.ResponseWriter, r *http.Request) {
+	// /skills/{id}/users
+	if strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/users") {
+		a.handleSkillUsersList(w, r)
+		return
+	}
+	// /skills/{id}
+	a.handleSkillGet(w, r)
 }
 
 // --- Handlers ---
@@ -137,11 +170,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var u User
-	err := a.db.QueryRowContext(ctx, `
-		SELECT id::text, email, "displayName", password_hash, created_at
-		FROM users
-		WHERE email = $1
-	`, req.Email).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.CreatedAt)
+	err := a.db.QueryRowContext(ctx, queryGetUserByEmail, req.Email).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
@@ -218,12 +247,7 @@ func (a *App) handleUsersList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	rows, err := a.db.QueryContext(ctx, `
-		SELECT id::text, email, "displayName", created_at
-		FROM users
-		ORDER BY created_at DESC
-		LIMIT $1 OFFSET $2
-	`, limit, offset)
+	rows, err := a.db.QueryContext(ctx, queryListUsers, limit, offset)
 	if err != nil {
 		http.Error(w, "query failed", http.StatusInternalServerError)
 		return
@@ -272,11 +296,7 @@ func (a *App) handleUsersCreate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var u User
-	err = a.db.QueryRowContext(ctx, `
-		INSERT INTO users (email, "display_name", password_hash)
-		VALUES ($1, $2, $3)
-		RETURNING id::text, email, "display_name", created_at
-	`, req.Email, req.DisplayName, string(hash)).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
+	err = a.db.QueryRowContext(ctx, queryInsertUser, req.Email, req.DisplayName, string(hash)).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
 	if err != nil {
 		http.Error(w, "insert failed", http.StatusInternalServerError)
 		return
@@ -298,11 +318,7 @@ func (a *App) handleUserGet(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var u User
-	err = a.db.QueryRowContext(ctx, `
-		SELECT id::text, email, "displayName", created_at
-		FROM users
-		WHERE id = $1
-	`, id).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
+	err = a.db.QueryRowContext(ctx, queryGetUserByID, id).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
@@ -372,12 +388,7 @@ func (a *App) handleSkillsList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	rows, err := a.db.QueryContext(ctx, `
-		SELECT id::text, name, created_at
-		FROM skills
-		ORDER BY created_at DESC
-		LIMIT $1 OFFSET $2
-	`, limit, offset)
+	rows, err := a.db.QueryContext(ctx, queryListSkills, limit, offset)
 	if err != nil {
 		http.Error(w, "query failed", http.StatusInternalServerError)
 		return
@@ -419,11 +430,7 @@ func (a *App) handleSkillsCreate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var s Skill
-	err := a.db.QueryRowContext(ctx, `
-		INSERT INTO skills (name)
-		VALUES ($1)
-		RETURNING id::text, name, created_at
-	`, req.Name).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	err := a.db.QueryRowContext(ctx, queryInsertSkill, req.Name).Scan(&s.ID, &s.Name, &s.CreatedAt)
 	if err != nil {
 		http.Error(w, "insert failed", http.StatusInternalServerError)
 		return
@@ -445,11 +452,7 @@ func (a *App) handleSkillGet(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var s Skill
-	err = a.db.QueryRowContext(ctx, `
-		SELECT id::text, name, created_at
-		FROM skills
-		WHERE id = $1
-	`, id).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	err = a.db.QueryRowContext(ctx, queryGetSkillByID, id).Scan(&s.ID, &s.Name, &s.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "skill not found", http.StatusNotFound)
 		return
@@ -486,12 +489,7 @@ func (a *App) handleSkillUpdate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var s Skill
-	err = a.db.QueryRowContext(ctx, `
-		UPDATE skills
-		SET name = $1
-		WHERE id = $2
-		RETURNING id::text, name, created_at
-	`, req.Name, id).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	err = a.db.QueryRowContext(ctx, queryUpdateSkill, req.Name, id).Scan(&s.ID, &s.Name, &s.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "skill not found", http.StatusNotFound)
 		return
@@ -503,6 +501,108 @@ func (a *App) handleSkillUpdate(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(s)
+}
+
+func (a *App) handleUserSkillsList(w http.ResponseWriter, r *http.Request) {
+	// Extract user ID from /users/{id}/skills
+	trimmed := strings.TrimSuffix(r.URL.Path, "/skills")
+	userID, err := resourceIDFromPath(trimmed, "/users/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	// Resolve version: use provided or fall back to latest for this user
+	version, err := resolveVersion(ctx, a.db, r, "user_skill", "user_id", userID)
+	if err != nil {
+		http.Error(w, "version resolution failed", http.StatusInternalServerError)
+		return
+	}
+
+	rows, err := a.db.QueryContext(ctx, queryListUserSkills, userID, version, limit, offset)
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	results := make([]UserSkill, 0)
+	for rows.Next() {
+		var us UserSkill
+		if err := rows.Scan(&us.UserID, &us.SkillID, &us.SkillName,
+			&us.Proficiency, &us.Version, &us.CreatedAt); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		results = append(results, us)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, "rows error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(results)
+}
+
+func (a *App) handleSkillUsersList(w http.ResponseWriter, r *http.Request) {
+	// Extract skill ID from /skills/{id}/users
+	trimmed := strings.TrimSuffix(r.URL.Path, "/users")
+	skillID, err := resourceIDFromPath(trimmed, "/skills/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	version, err := resolveVersion(ctx, a.db, r, "user_skill", "skill_id", skillID)
+	if err != nil {
+		http.Error(w, "version resolution failed", http.StatusInternalServerError)
+		return
+	}
+
+	rows, err := a.db.QueryContext(ctx, queryListSkillUsers, skillID, version, limit, offset)
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	results := make([]UserSkill, 0)
+	for rows.Next() {
+		var us UserSkill
+		if err := rows.Scan(&us.UserID, &us.SkillID,
+			&us.UserEmail, &us.DisplayName,
+			&us.Proficiency, &us.Version, &us.CreatedAt); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		results = append(results, us)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, "rows error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(results)
 }
 
 func resourceIDFromPath(path, prefix string) (string, error) {
@@ -540,6 +640,25 @@ func parsePagination(r *http.Request) (limit, offset int64, err error) {
 	}
 
 	return limit, offset, nil
+}
+
+// resolveVersion returns the requested version from ?version=, or the
+// maximum version in the table for the given entity if not specified.
+func resolveVersion(ctx context.Context, db *sql.DB, r *http.Request, table, col, id string) (int64, error) {
+	if v := r.URL.Query().Get("version"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return 0, fmt.Errorf("invalid version")
+		}
+		return n, nil
+	}
+	// Default: latest version for this entity
+	var latest int64
+	err := db.QueryRowContext(ctx,
+		fmt.Sprintf(`SELECT COALESCE(MAX(version), 0) FROM %s WHERE %s = $1`, table, col),
+		id,
+	).Scan(&latest)
+	return latest, err
 }
 
 // --- DB ---
@@ -589,6 +708,12 @@ func migrateDB(db *sql.DB) error {
 		BEGIN 
 			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='password_hash') THEN
 				ALTER TABLE users ADD COLUMN password_hash TEXT;
+			END IF;
+		END $$;
+		DO $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='user_skill' AND column_name='proficiency') THEN
+				ALTER TABLE user_skill ADD COLUMN proficiency SMALLINT CHECK (proficiency BETWEEN 1 AND 5);
 			END IF;
 		END $$;
 	`)
