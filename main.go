@@ -273,9 +273,9 @@ func (a *App) handleUsersCreate(w http.ResponseWriter, r *http.Request) {
 
 	var u User
 	err = a.db.QueryRowContext(ctx, `
-		INSERT INTO users (email, "displayName", password_hash)
+		INSERT INTO users (email, "display_name", password_hash)
 		VALUES ($1, $2, $3)
-		RETURNING id::text, email, "displayName", created_at
+		RETURNING id::text, email, "display_name", created_at
 	`, req.Email, req.DisplayName, string(hash)).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
 	if err != nil {
 		http.Error(w, "insert failed", http.StatusInternalServerError)
@@ -575,7 +575,7 @@ func migrateDB(db *sql.DB) error {
 		CREATE TABLE IF NOT EXISTS users (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			email TEXT UNIQUE NOT NULL,
-			"displayName" TEXT NOT NULL,
+			"display_name" TEXT NOT NULL,
 			password_hash TEXT,
 			created_at TIMESTAMPTZ DEFAULT NOW()
 		);
