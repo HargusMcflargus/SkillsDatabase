@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 func parsePagination(r *http.Request) (limit, offset int64, err error) {
@@ -61,4 +63,55 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func resourceIDFromPath(path, prefix string) (string, error) {
+	if !strings.HasPrefix(path, prefix) {
+		return "", fmt.Errorf("invalid path")
+	}
+	id := strings.Trim(strings.TrimPrefix(path, prefix), "/")
+	if id == "" {
+		return "", fmt.Errorf("missing resource id")
+	}
+	return id, nil
+}
+
+// validateEmail checks for a valid email format using a regex.
+var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
+
+func validateEmail(email string) error {
+	if !emailRegex.MatchString(strings.TrimSpace(email)) {
+		return fmt.Errorf("invalid email address format")
+	}
+	return nil
+}
+
+// validatePassword enforces strong password rules:
+//   - At least 8 characters
+//   - At least one uppercase letter
+//   - At least one lowercase letter
+//   - At least one digit
+//   - At least one special character
+func validatePassword(password string) error {
+	var (
+		hasUpper   = regexp.MustCompile(`[A-Z]`).MatchString
+		hasLower   = regexp.MustCompile(`[a-z]`).MatchString
+		hasDigit   = regexp.MustCompile(`[0-9]`).MatchString
+		hasSpecial = regexp.MustCompile(`[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]`).MatchString
+	)
+
+	switch {
+	case len(password) < 8:
+		return fmt.Errorf("password must be at least 8 characters long")
+	case !hasUpper(password):
+		return fmt.Errorf("password must contain at least one uppercase letter")
+	case !hasLower(password):
+		return fmt.Errorf("password must contain at least one lowercase letter")
+	case !hasDigit(password):
+		return fmt.Errorf("password must contain at least one digit")
+	case !hasSpecial(password):
+		return fmt.Errorf("password must contain at least one special character (!@#$%%^&*...)")
+	}
+
+	return nil
 }

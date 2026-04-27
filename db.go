@@ -38,13 +38,24 @@ func migrateDB(db *sql.DB) error {
 		CREATE TABLE IF NOT EXISTS users (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			email TEXT UNIQUE NOT NULL,
-			"display_name" TEXT NOT NULL,
+    	"display_name" TEXT UNIQUE NOT NULL,
 			password_hash TEXT,
 			created_at TIMESTAMPTZ DEFAULT NOW()
 		);
 		CREATE TABLE IF NOT EXISTS skills (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			name TEXT UNIQUE NOT NULL,
+			created_at TIMESTAMPTZ DEFAULT NOW()
+		);
+		CREATE TABLE IF NOT EXISTS "version" (
+			id BIGSERIAL PRIMARY KEY,
+			created_at TIMESTAMPTZ DEFAULT NOW()
+		);
+		CREATE TABLE IF NOT EXISTS user_skill (
+			user_id UUID NOT NULL,
+			skill_id UUID NOT NULL,
+			version BIGINT NOT NULL,
+			proficiency SMALLINT CHECK (proficiency BETWEEN 1 AND 5),
 			created_at TIMESTAMPTZ DEFAULT NOW()
 		);
 		-- Add password_hash column if it doesn't exist (for existing users table)
@@ -58,6 +69,18 @@ func migrateDB(db *sql.DB) error {
 		BEGIN
 			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='user_skill' AND column_name='proficiency') THEN
 				ALTER TABLE user_skill ADD COLUMN proficiency SMALLINT CHECK (proficiency BETWEEN 1 AND 5);
+			END IF;
+		END $$;
+		DO $$
+		BEGIN
+			IF NOT EXISTS (
+				SELECT 1
+				FROM pg_constraint
+				WHERE conname = 'user_skill_user_skill_version_unique'
+			) THEN
+				ALTER TABLE user_skill
+				ADD CONSTRAINT user_skill_user_skill_version_unique
+				UNIQUE (user_id, skill_id, version);
 			END IF;
 		END $$;
 	`)
