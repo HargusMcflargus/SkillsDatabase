@@ -25,6 +25,7 @@ func newTemplateRenderer() (*TemplateRenderer, error) {
 	for _, page := range pages {
 		name := filepath.Base(page)
 		tmpl, err := template.New(name).Funcs(template.FuncMap{
+			// Template for loop helper
 			"seq": func(start, end int) []int {
 				var res []int
 				for i := start; i <= end; i++ {
@@ -32,6 +33,7 @@ func newTemplateRenderer() (*TemplateRenderer, error) {
 				}
 				return res
 			},
+			// Null Check
 			"derefInt": func(i *int) int {
 				if i == nil {
 					return 0

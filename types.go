@@ -22,6 +22,18 @@ type CurrentUser struct {
 	Email string
 }
 
+type DashboardSkillCount struct {
+	SkillID   string `json:"skillId"`
+	SkillName string `json:"skillName"`
+	UserCount int    `json:"userCount"`
+}
+
+type DashboardSkillProficiency struct {
+	SkillID        string  `json:"skillId"`
+	SkillName      string  `json:"skillName"`
+	AvgProficiency float64 `json:"avgProficiency"`
+}
+
 type PageData struct {
 	ActiveNav   string
 	CurrentUser *CurrentUser

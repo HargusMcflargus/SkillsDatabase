@@ -187,18 +187,26 @@
           '<tr><td class="px-4 py-4 text-stone-500" colspan="2">No data.</td></tr>';
         return;
       }
+
+      const loggedIn = Boolean(getToken());
+
       timelineEl.innerHTML = rows
         .map(
-          (r) => `
-          <tr class="hover:bg-stone-50/60">
-            <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
-              r.versionId ?? 0,
-            )}</td>
-            <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
-              r.rowCount ?? 0,
-            )}</td>
-          </tr>
-        `,
+          (r) => {
+            const versionText = escapeHtml(Number(r.versionId ?? 0));
+            const versionLink = loggedIn
+              ? `<a href="/versions/${versionText}" class="text-brand-600 hover:text-brand-700 hover:underline">${versionText}</a>`
+              : versionText;
+
+            return `
+              <tr class="hover:bg-stone-50/60">
+                <td class="px-4 py-3 font-mono text-stone-900 text-xs">${versionLink}</td>
+                <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
+                  r.rowCount ?? 0,
+                )}</td>
+              </tr>
+            `;
+          }
         )
         .join("");
     };
@@ -632,6 +640,129 @@
     });
   };
 
+  const initVersionDashboard = async () => {
+    if (!location.pathname.startsWith("/versions/")) return;
+    const versionEl = document.querySelector("[data-version]");
+    if (!versionEl) return;
+    
+    const version = versionEl.dataset.version;
+    const [topSkillsEl, topProficiencyEl, profDistEl] = [
+      "dashTopSkills",
+      "dashTopProficiency",
+      "dashProfDist",
+    ].map((id) => document.getElementById(id));
+
+    const escapeHtml = (s) =>
+      String(s ?? "").replace(/[&<>"']/g, (c) => {
+        switch (c) {
+          case "&": return "&amp;";
+          case "<": return "&lt;";
+          case ">": return "&gt;";
+          case '"': return "&quot;";
+          case "'": return "&#39;";
+          default: return c;
+        }
+      });
+
+    const renderTopSkills = (rows) => {
+      if (!topSkillsEl) return;
+      if (!rows?.length) {
+        topSkillsEl.innerHTML =
+          '<tr><td class="px-4 py-4 text-stone-500" colspan="2">No data.</td></tr>';
+        return;
+      }
+      const loggedIn = Boolean(getToken());
+      topSkillsEl.innerHTML = rows
+        .map(
+          (r) => {
+            const skillName = escapeHtml(r.skillName);
+            const skillLink = loggedIn
+              ? `<a href="/skills/${escapeHtml(r.skillId)}" class="text-brand-600 hover:text-brand-700 hover:underline">${skillName}</a>`
+              : skillName;
+            return `
+              <tr class="hover:bg-stone-50/60">
+                <td class="px-4 py-3 font-medium text-stone-900">${skillLink}</td>
+                <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
+                  r.userCount ?? 0,
+                )}</td>
+              </tr>
+            `;
+          }
+        )
+        .join("");
+    };
+
+    const renderTopProficiency = (rows) => {
+      if (!topProficiencyEl) return;
+      if (!rows?.length) {
+        topProficiencyEl.innerHTML =
+          '<tr><td class="px-4 py-4 text-stone-500" colspan="2">No data.</td></tr>';
+        return;
+      }
+      const loggedIn = Boolean(getToken());
+      topProficiencyEl.innerHTML = rows
+        .map(
+          (r) => {
+            const skillName = escapeHtml(r.skillName);
+            const skillLink = loggedIn
+              ? `<a href="/skills/${escapeHtml(r.skillId)}" class="text-brand-600 hover:text-brand-700 hover:underline">${skillName}</a>`
+              : skillName;
+            return `
+              <tr class="hover:bg-stone-50/60">
+                <td class="px-4 py-3 font-medium text-stone-900">${skillLink}</td>
+                <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
+                  r.avgProficiency ?? 0,
+                ).toFixed(1)}</td>
+              </tr>
+            `;
+          }
+        )
+        .join("");
+    };
+
+    const renderProfDist = (dist) => {
+      if (!profDistEl) return;
+      const values = [1, 2, 3, 4, 5].map((k) => Number(dist?.[String(k)] ?? 0));
+      const max = Math.max(1, ...values);
+
+      profDistEl.innerHTML = [1, 2, 3, 4, 5]
+        .map((k, i) => {
+          const count = values[i];
+          const pct = max > 0 ? (count / max) * 100 : 0;
+          return `
+          <div class="flex items-center gap-3">
+            <div class="w-4 text-xs font-mono text-stone-400 text-right">${k}</div>
+            <div class="flex-1 h-2 bg-stone-100 rounded-sm overflow-hidden">
+              <div class="h-full bg-brand-500 transition-all duration-500" style="width: ${pct}%"></div>
+            </div>
+            <div class="w-8 text-xs font-mono text-stone-500 text-right">${count}</div>
+          </div>
+        `;
+        })
+        .join("");
+    };
+
+    try {
+      const res = await fetch(`/api/dashboard/${version}`);
+      if (!res.ok) throw new Error("Failed to load version data");
+      const data = await res.json();
+      
+      renderTopSkills(data.top_skills);
+      renderTopProficiency(data.top_proficiency);
+      renderProfDist(data.prof_dist);
+    } catch (err) {
+      console.error(err);
+      if (topSkillsEl)
+        topSkillsEl.innerHTML =
+          '<tr><td class="px-4 py-4 text-red-500" colspan="2">Failed to load</td></tr>';
+      if (topProficiencyEl)
+        topProficiencyEl.innerHTML =
+          '<tr><td class="px-4 py-4 text-red-500" colspan="2">Failed to load</td></tr>';
+      if (profDistEl)
+        profDistEl.innerHTML = '<div class="text-sm text-red-500">Failed to load</div>';
+    }
+  };
+
   // Logout: clear localStorage token on submit.
   const initLogout = () => {
     document.addEventListener("submit", (e) => {
@@ -647,6 +778,7 @@
   initSignup();
   initProfile();
   initHomeDashboard();
+  initVersionDashboard();
   initSkillsUpsert();
   syncAuthUI();
   guard();

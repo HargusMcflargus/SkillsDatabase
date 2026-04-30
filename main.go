@@ -81,6 +81,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /", a.handleHome)
 	mux.HandleFunc("GET /skills", a.handleSkillsPage)
 	mux.HandleFunc("GET /skills/", a.authMiddlewareUI(a.handleSkillUsersPage))
+	mux.HandleFunc("GET /versions/", a.authMiddlewareUI(a.handleVersionDashboardPage))
 	mux.HandleFunc("GET /login", a.handleLoginPage)
 	mux.HandleFunc("GET /signup", a.handleSignupPage)
 	mux.HandleFunc("GET /profile", a.authMiddlewareUI(a.handleProfilePage))
@@ -95,6 +96,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/dashboard/top-proficiency-skills", a.handleDashboardTopProficiencySkills)
 	mux.HandleFunc("GET /api/dashboard/proficiency-dist", a.handleDashboardProficiencyDist)
 	mux.HandleFunc("GET /api/dashboard/version-timeline", a.handleDashboardVersionTimeline)
+	mux.HandleFunc("GET /api/dashboard/", a.handleVersionDashboardData)
 
 	// Auth
 	mux.HandleFunc("POST /api/login", a.handleLogin)
@@ -298,6 +300,21 @@ func (a *App) handleSkillUsersPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *App) handleVersionDashboardPage(w http.ResponseWriter, r *http.Request) {
+	versionStr, err := resourceIDFromPath(r.URL.Path, "/versions/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	a.tmpl.render(w, "version.html", PageData{
+		ActiveNav: "",
+		Data: map[string]any{
+			"Version": versionStr,
+		},
+	})
+}
+
 func (a *App) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	a.tmpl.render(w, "login.html", PageData{
 		ActiveNav: "",
@@ -355,6 +372,85 @@ func (a *App) handleDashboardSummary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"latestVersionId": latest,
+	})
+}
+
+func (a *App) handleVersionDashboardData(w http.ResponseWriter, r *http.Request) {
+	versionStr, err := resourceIDFromPath(r.URL.Path, "/api/dashboard/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	version, err := strconv.ParseInt(versionStr, 10, 64)
+	if err != nil {
+		http.Error(w, "invalid version ID", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	limit := 5
+
+	// 1. Top skills for this version
+	rowsTop, err := a.db.QueryContext(ctx, queryDashboardTopSkillsLatestVersion, version, limit)
+	if err != nil {
+		http.Error(w, "top skills query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rowsTop.Close()
+	var topSkills []DashboardSkillCount
+	for rowsTop.Next() {
+		var s DashboardSkillCount
+		if err := rowsTop.Scan(&s.SkillID, &s.SkillName, &s.UserCount); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		topSkills = append(topSkills, s)
+	}
+
+	// 2. Proficiency distribution for this version
+	rowsDist, err := a.db.QueryContext(ctx, queryDashboardProficiencyDistLatestVersion, version)
+	if err != nil {
+		http.Error(w, "prof dist query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rowsDist.Close()
+	dist := make(map[string]int64)
+	for rowsDist.Next() {
+		var prof int
+		var count int64
+		if err := rowsDist.Scan(&prof, &count); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		dist[strconv.Itoa(prof)] = count
+	}
+
+	// 3. Top proficiency for this version
+	rowsProf, err := a.db.QueryContext(ctx, queryDashboardTopProficiencySkillsLatestVersion, version, limit)
+	if err != nil {
+		http.Error(w, "top prof query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rowsProf.Close()
+	var topProf []DashboardSkillProficiency
+	for rowsProf.Next() {
+		var s DashboardSkillProficiency
+		if err := rowsProf.Scan(&s.SkillID, &s.SkillName, &s.AvgProficiency); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		topProf = append(topProf, s)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"version":         version,
+		"top_skills":      topSkills,
+		"prof_dist":       dist,
+		"top_proficiency": topProf,
 	})
 }
 
