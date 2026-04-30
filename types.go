@@ -60,14 +60,15 @@ type Skill struct {
 }
 
 type UserSkill struct {
-	UserID      string    `json:"user_id"`
-	SkillID     string    `json:"skill_id"`
-	SkillName   string    `json:"skill_name,omitempty"`   // populated on /users/{id}/skills
-	UserEmail   string    `json:"user_email,omitempty"`   // populated on /skills/{id}/users
-	DisplayName string    `json:"display_name,omitempty"` // populated on /skills/{id}/users
-	Proficiency *int      `json:"proficiency"`
-	Version     int64     `json:"version"`
-	CreatedAt   time.Time `json:"created_at"`
+	UserID          string    `json:"user_id"`
+	SkillID         string    `json:"skill_id"`
+	SkillName       string    `json:"skill_name,omitempty"`   // populated on /users/{id}/skills
+	UserEmail       string    `json:"user_email,omitempty"`   // populated on /skills/{id}/users
+	DisplayName     string    `json:"display_name,omitempty"` // populated on /skills/{id}/users
+	Proficiency     *int      `json:"proficiency"`
+	PrevProficiency *int      `json:"prev_proficiency,omitempty"` // Previous version's proficiency
+	Version         int64     `json:"version"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type LoginRequest struct {
@@ -83,6 +84,17 @@ type UserCreateRequest struct {
 	Email       string `json:"email"`
 	DisplayName string `json:"displayName"`
 	Password    string `json:"password"`
+}
+
+type UserUpdateRequest struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+	Password    string `json:"password,omitempty"` // optional
+}
+
+type MeUpdateResponse struct {
+	User  User   `json:"user"`
+	Token string `json:"token"`
 }
 
 type SkillUpsertRequest struct {

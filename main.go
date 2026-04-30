@@ -80,8 +80,10 @@ func (a *App) routes() http.Handler {
 	mux.Handle("HEAD /static/", static)
 	mux.HandleFunc("GET /", a.handleHome)
 	mux.HandleFunc("GET /skills", a.handleSkillsPage)
+	mux.HandleFunc("GET /skills/", a.authMiddlewareUI(a.handleSkillUsersPage))
 	mux.HandleFunc("GET /login", a.handleLoginPage)
 	mux.HandleFunc("GET /signup", a.handleSignupPage)
+	mux.HandleFunc("GET /profile", a.authMiddlewareUI(a.handleProfilePage))
 	mux.HandleFunc("POST /logout", a.handleLogout)
 
 	// Health Check
@@ -90,6 +92,7 @@ func (a *App) routes() http.Handler {
 	// Public dashboard endpoints (client-facing Home)
 	mux.HandleFunc("GET /api/dashboard/summary", a.handleDashboardSummary)
 	mux.HandleFunc("GET /api/dashboard/top-skills", a.handleDashboardTopSkills)
+	mux.HandleFunc("GET /api/dashboard/top-proficiency-skills", a.handleDashboardTopProficiencySkills)
 	mux.HandleFunc("GET /api/dashboard/proficiency-dist", a.handleDashboardProficiencyDist)
 	mux.HandleFunc("GET /api/dashboard/version-timeline", a.handleDashboardVersionTimeline)
 
@@ -97,6 +100,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/login", a.handleLogin)
 	mux.HandleFunc("POST /api/user-skill", a.authMiddleware(a.handleUserSkillUpsert))
 	mux.HandleFunc("GET /api/user-skill", a.authMiddleware(a.handleUserSkillListForLatestVersion))
+	mux.HandleFunc("GET /api/me", a.authMiddleware(a.handleMeGet))
+	mux.HandleFunc("PUT /api/me", a.authMiddleware(a.handleMeUpdate))
 
 	// User Management (Protected)
 	mux.HandleFunc("POST /api/users", a.handleUsersCreate)
@@ -201,6 +206,98 @@ func (a *App) handleSkillsPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *App) handleSkillUsersPage(w http.ResponseWriter, r *http.Request) {
+	skillID, err := resourceIDFromPath(r.URL.Path, "/skills/")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	// Get skill name
+	var s Skill
+	err = a.db.QueryRowContext(ctx, queryGetSkillByID, skillID).Scan(&s.ID, &s.Name, &s.CreatedAt)
+	if err == sql.ErrNoRows {
+		http.Error(w, "skill not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		fmt.Println(err)
+		return
+	}
+	skillName := s.Name
+
+	// Get latest version for this skill
+	var version int64
+	err = a.db.QueryRowContext(ctx, queryLatestVersionID).Scan(&version)
+	if err != nil || version == 0 {
+		// No data yet, render empty page
+		a.tmpl.render(w, "skill-users.html", PageData{
+			ActiveNav: "home",
+			Data: map[string]any{
+				"SkillName": skillName,
+				"Users":     []UserSkill{},
+			},
+		})
+		return
+	}
+
+	// Get users for this skill in latest version, sorted by proficiency descending
+	rows, err := a.db.QueryContext(ctx, queryListSkillUsersWithPrevProficiency, skillID, version, limit, offset)
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	users := make([]UserSkill, 0)
+	for rows.Next() {
+		var us UserSkill
+		if err := rows.Scan(&us.UserID, &us.SkillID,
+			&us.UserEmail, &us.DisplayName,
+			&us.Proficiency, &us.PrevProficiency, &us.Version, &us.CreatedAt); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		users = append(users, us)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, "rows error", http.StatusInternalServerError)
+		return
+	}
+
+	var prevURL, nextURL string
+	if offset > 0 {
+		prev := offset - limit
+		if prev < 0 {
+			prev = 0
+		}
+		prevURL = fmt.Sprintf("/skills/%s?limit=%d&offset=%d", skillID, limit, prev)
+	}
+	if int64(len(users)) == limit {
+		nextURL = fmt.Sprintf("/skills/%s?limit=%d&offset=%d", skillID, limit, offset+limit)
+	}
+
+	a.tmpl.render(w, "skill-users.html", PageData{
+		ActiveNav: "home",
+		Data: map[string]any{
+			"SkillName": skillName,
+			"Users":     users,
+			"PrevURL":   prevURL,
+			"NextURL":   nextURL,
+		},
+	})
+}
+
 func (a *App) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	a.tmpl.render(w, "login.html", PageData{
 		ActiveNav: "",
@@ -209,6 +306,12 @@ func (a *App) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleSignupPage(w http.ResponseWriter, r *http.Request) {
 	a.tmpl.render(w, "signup.html", PageData{
+		ActiveNav: "",
+	})
+}
+
+func (a *App) handleProfilePage(w http.ResponseWriter, r *http.Request) {
+	a.tmpl.render(w, "profile.html", PageData{
 		ActiveNav: "",
 	})
 }
@@ -231,6 +334,12 @@ type dashboardTopSkill struct {
 	SkillID   string `json:"skillId"`
 	SkillName string `json:"skillName"`
 	UserCount int64  `json:"userCount"`
+}
+
+type dashboardTopProficiencySkill struct {
+	SkillID        string  `json:"skillId"`
+	SkillName      string  `json:"skillName"`
+	AvgProficiency float64 `json:"avgProficiency"`
 }
 
 func (a *App) handleDashboardSummary(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +395,57 @@ func (a *App) handleDashboardTopSkills(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var row dashboardTopSkill
 		if err := rows.Scan(&row.SkillID, &row.SkillName, &row.UserCount); err != nil {
+			http.Error(w, "scan failed", http.StatusInternalServerError)
+			return
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, "rows error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (a *App) handleDashboardTopProficiencySkills(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var latest int64
+	if err := a.db.QueryRowContext(ctx, queryLatestVersionID).Scan(&latest); err != nil {
+		http.Error(w, "version query failed", http.StatusInternalServerError)
+		return
+	}
+
+	limit := int64(10)
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			if n > 50 {
+				n = 50
+			}
+			limit = n
+		}
+	}
+
+	if latest == 0 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode([]dashboardTopProficiencySkill{})
+		return
+	}
+
+	rows, err := a.db.QueryContext(ctx, queryDashboardTopProficiencySkillsLatestVersion, latest, limit)
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	out := make([]dashboardTopProficiencySkill, 0)
+	for rows.Next() {
+		var row dashboardTopProficiencySkill
+		if err := rows.Scan(&row.SkillID, &row.SkillName, &row.AvgProficiency); err != nil {
 			http.Error(w, "scan failed", http.StatusInternalServerError)
 			return
 		}
@@ -424,8 +584,9 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": u.ID,
-		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"sub":   u.ID,
+		"email": u.Email,
+		"exp":   time.Now().Add(24 * time.Hour).Unix(),
 	})
 
 	tokenString, err := token.SignedString(a.jwtSecret)
@@ -436,6 +597,126 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(LoginResponse{Token: tokenString})
+}
+
+func (a *App) handleMeGet(w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		http.Error(w, "User not found", http.StatusUnauthorized)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var u User
+	err := a.db.QueryRowContext(ctx, queryGetUserByID, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "User not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(u)
+}
+
+func (a *App) handleMeUpdate(w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		http.Error(w, "missing user in context", http.StatusUnauthorized)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	var req UserUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	if strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.DisplayName) == "" {
+		http.Error(w, "`email` and `displayName` are required", http.StatusBadRequest)
+		return
+	}
+
+	if err := validateEmail(req.Email); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if req.Password != "" {
+		if err := validatePassword(req.Password); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	// Check unique constraints
+	if err := checkUserUnique(ctx, a.db, req.Email, req.DisplayName, userID); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+
+	var u User
+	var err error
+
+	if req.Password != "" {
+		hash, errHash := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		if errHash != nil {
+			http.Error(w, "hashing failed", http.StatusInternalServerError)
+			return
+		}
+		err = a.db.QueryRowContext(ctx, queryUpdateUserWithPassword, req.Email, req.DisplayName, string(hash), userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
+	} else {
+		err = a.db.QueryRowContext(ctx, queryUpdateUser, req.Email, req.DisplayName, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
+	}
+
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "user not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "update failed", http.StatusInternalServerError)
+		return
+	}
+
+	// Generate a new token since email might have changed
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub":   u.ID,
+		"email": u.Email,
+		"exp":   time.Now().Add(24 * time.Hour).Unix(),
+	})
+
+	tokenString, err := token.SignedString(a.jwtSecret)
+	if err != nil {
+		http.Error(w, "token generation failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(MeUpdateResponse{
+		User:  u,
+		Token: tokenString,
+	})
+}
+
+func (a *App) authMiddlewareUI(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// To truly block public access to /, we need a session or cookie.
+		// Since the current app uses LocalStorage, the server can't see the token on initial GET.
+		// However, we can check for a 'session' cookie if we want to be strict.
+		// For now, let's stick to the client-side guard in main.js as requested,
+		// but we can add a simple check here if needed.
+		next(w, r)
+	}
 }
 
 func (a *App) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
@@ -559,6 +840,12 @@ func (a *App) handleUsersCreate(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+
+	// Check unique constraints
+	if err := checkUserUnique(ctx, a.db, req.Email, req.DisplayName, ""); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 
 	var u User
 	err = a.db.QueryRowContext(ctx, queryInsertUser, req.Email, req.DisplayName, string(hash)).Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
@@ -910,6 +1197,7 @@ func (a *App) handleUserSkillUpsert(w http.ResponseWriter, r *http.Request) {
 	_, err = tx.ExecContext(ctx, queryUpsertUserSkill, userID, req.SkillID, latest, req.Proficiency)
 	if err != nil {
 		http.Error(w, "upsert failed", http.StatusInternalServerError)
+		fmt.Println(err)
 		return
 	}
 

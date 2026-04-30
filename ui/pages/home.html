@@ -5,9 +5,6 @@
   <div class="flex items-start justify-between gap-6">
     <div>
       <h1 class="text-2xl font-semibold tracking-tight text-stone-900">Dashboard</h1>
-      <p class="mt-2 text-sm text-stone-600">
-        Public overview of <span class="font-mono text-xs">user_skill</span> data (latest version).
-      </p>
     </div>
     <div class="text-xs text-stone-400 font-mono">
       <span>latestVersion=</span><span id="dashLatestVersion">…</span>
@@ -44,6 +41,28 @@
       </div>
       <div id="dashProfDist" class="mt-4 space-y-3">
         <div class="text-sm text-stone-500">Loading…</div>
+      </div>
+    </section>
+
+    <section class="rounded-xl border border-stone-200 bg-white p-5 lg:col-span-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-stone-900">Highest proficiency</h2>
+        <span class="text-xs text-stone-400">avg. rating</span>
+      </div>
+      <div class="mt-4 overflow-hidden rounded-lg border border-stone-100">
+        <table class="w-full text-sm">
+          <thead class="bg-stone-50 text-stone-600">
+            <tr class="text-left">
+              <th class="px-4 py-2.5 font-medium">Skill</th>
+              <th class="px-4 py-2.5 font-medium w-28">Average</th>
+            </tr>
+          </thead>
+          <tbody id="dashTopProficiency" class="divide-y divide-stone-100">
+            <tr>
+              <td class="px-4 py-4 text-stone-500" colspan="2">Loading…</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
   </div>

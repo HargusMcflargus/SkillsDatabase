@@ -112,7 +112,7 @@
 
       <!-- Right slot: auth state -->
       <div class="flex items-center gap-3 shrink-0">
-        <span id="authStatus" class="hidden text-xs text-stone-400 font-mono">signed in</span>
+        <a id="authStatus" href="/profile" class="hidden text-xs text-stone-500 font-mono hover:text-stone-900 hover:underline transition-colors"></a>
         <form id="signOutForm" class="hidden" action="/logout" method="POST">
           <button type="submit"
             class="text-xs text-stone-500 hover:text-stone-900 transition-colors border border-stone-200 rounded px-3 py-1.5 hover:border-stone-300">

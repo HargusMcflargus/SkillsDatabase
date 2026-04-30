@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -111,6 +112,41 @@ func validatePassword(password string) error {
 		return fmt.Errorf("password must contain at least one digit")
 	case !hasSpecial(password):
 		return fmt.Errorf("password must contain at least one special character (!@#$%%^&*...)")
+	}
+
+	return nil
+}
+
+// checkUserUnique verifies if an email or display name is already taken.
+func checkUserUnique(ctx context.Context, db *sql.DB, email, displayName, excludeUserID string) error {
+	var existingID string
+
+	// Check email
+	queryEmail := `SELECT id::text FROM users WHERE email = $1`
+	argsEmail := []any{email}
+	if excludeUserID != "" {
+		queryEmail += ` AND id != $2`
+		argsEmail = append(argsEmail, excludeUserID)
+	}
+	err := db.QueryRowContext(ctx, queryEmail, argsEmail...).Scan(&existingID)
+	if err == nil {
+		return fmt.Errorf("email is already taken")
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	// Check display name
+	queryDN := `SELECT id::text FROM users WHERE "display_name" = $1`
+	argsDN := []any{displayName}
+	if excludeUserID != "" {
+		queryDN += ` AND id != $2`
+		argsDN = append(argsDN, excludeUserID)
+	}
+	err = db.QueryRowContext(ctx, queryDN, argsDN...).Scan(&existingID)
+	if err == nil {
+		return fmt.Errorf("display name is already taken")
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 
 	return nil

@@ -1,0 +1,41 @@
+{{define "title"}}Profile · SkillsDB{{end}}
+
+{{define "content"}}
+<div class="flex flex-col items-center justify-center py-12">
+  <div class="w-full max-w-md">
+    <h1 class="text-xl font-semibold tracking-tight text-stone-900 text-center">Your Profile</h1>
+    <p class="mt-1 text-sm text-stone-600 text-center">
+      Update your basic information.
+    </p>
+
+    <div id="profileAlert" class="hidden mt-4 rounded-lg px-4 py-3 text-sm border"></div>
+
+    <form id="profileForm" class="mt-6 rounded-xl border border-stone-200 bg-white p-5 space-y-4">
+      <div class="space-y-1">
+        <label class="block text-xs font-medium text-stone-700">Display name</label>
+        <input id="profileDisplayName" name="displayName" autocomplete="name"
+          class="w-full rounded border border-stone-200 px-3 py-2 text-sm"
+          placeholder="Jane Doe" required />
+      </div>
+      <div class="space-y-1">
+        <label class="block text-xs font-medium text-stone-700">Email</label>
+        <input id="profileEmail" name="email" autocomplete="email" type="email"
+          class="w-full rounded border border-stone-200 px-3 py-2 text-sm"
+          placeholder="you@example.com" required />
+      </div>
+      <div class="space-y-1">
+        <label class="block text-xs font-medium text-stone-700">New Password (optional)</label>
+        <input id="profilePassword" name="password" type="password" autocomplete="new-password"
+          class="w-full rounded border border-stone-200 px-3 py-2 text-sm"
+          placeholder="Leave blank to keep current" />
+      </div>
+
+      <button id="profileBtn"
+        class="w-full rounded bg-brand-500 hover:bg-brand-600 text-white text-sm font-medium px-3 py-2 transition-colors"
+        type="submit">
+        Save changes
+      </button>
+    </form>
+  </div>
+</div>
+{{end}}

@@ -83,6 +83,12 @@ func migrateDB(db *sql.DB) error {
 				UNIQUE (user_id, skill_id, version);
 			END IF;
 		END $$;
+		-- Drop old primary key constraints that conflict with versioning
+		DO $$
+		BEGIN
+			ALTER TABLE user_skill DROP CONSTRAINT IF EXISTS "userSkill_pkey";
+			ALTER TABLE user_skill DROP CONSTRAINT IF EXISTS user_skill_pkey;
+		END $$;
 	`)
 	return err
 }

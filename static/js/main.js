@@ -1,7 +1,13 @@
 (() => {
   const TOKEN_KEY = "skillsdb.jwt";
   const LOGIN_PATH = "/login";
-  const PROTECTED = new Set(["/skills"]);
+  const PROTECTED = new Set(["/", "/skills", "/profile"]);
+
+  const isProtected = (path) => {
+    if (PROTECTED.has(path)) return true;
+    if (path.startsWith("/skills/")) return true;
+    return false;
+  };
 
   const getToken = () => {
     try {
@@ -27,6 +33,22 @@
     }
   };
 
+  const parseJwt = (token) => {
+    try {
+      const base64Url = token.split(".")[1];
+      const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+      const jsonPayload = decodeURIComponent(
+        atob(base64)
+          .split("")
+          .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+          .join(""),
+      );
+      return JSON.parse(jsonPayload);
+    } catch {
+      return null;
+    }
+  };
+
   const toLogin = (reason) => {
     const next = location.pathname + location.search + location.hash;
     const url = new URL(LOGIN_PATH, location.origin);
@@ -44,7 +66,15 @@
     const loggedIn = Boolean(token);
     if (signInLink) signInLink.classList.toggle("hidden", loggedIn);
     if (signOutForm) signOutForm.classList.toggle("hidden", !loggedIn);
-    if (authStatus) authStatus.classList.toggle("hidden", !loggedIn);
+    if (authStatus) {
+      authStatus.classList.toggle("hidden", !loggedIn);
+      if (loggedIn) {
+        const claims = parseJwt(token);
+        if (claims?.email) {
+          authStatus.textContent = claims.email;
+        }
+      }
+    }
   };
 
   const apiFetch = async (path, init = {}) => {
@@ -59,6 +89,7 @@
 
     const latestEl = document.getElementById("dashLatestVersion");
     const topSkillsEl = document.getElementById("dashTopSkills");
+    const topProficiencyEl = document.getElementById("dashTopProficiency");
     const profDistEl = document.getElementById("dashProfDist");
     const timelineEl = document.getElementById("dashVersionTimeline");
 
@@ -73,18 +104,57 @@
           '<tr><td class="px-4 py-4 text-stone-500" colspan="2">No data.</td></tr>';
         return;
       }
+
+      const loggedIn = Boolean(getToken());
+
       topSkillsEl.innerHTML = rows
         .map(
-          (r) => `
-          <tr class="hover:bg-stone-50/60">
-            <td class="px-4 py-3 font-medium text-stone-900">${escapeHtml(
-              r.skillName,
-            )}</td>
-            <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
-              r.userCount ?? 0,
-            )}</td>
-          </tr>
-        `,
+          (r) => {
+            const skillName = escapeHtml(r.skillName);
+            const skillLink = loggedIn
+              ? `<a href="/skills/${escapeHtml(r.skillId)}" class="text-brand-600 hover:text-brand-700 hover:underline">${skillName}</a>`
+              : skillName;
+
+            return `
+              <tr class="hover:bg-stone-50/60">
+                <td class="px-4 py-3 font-medium text-stone-900">${skillLink}</td>
+                <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
+                  r.userCount ?? 0,
+                )}</td>
+              </tr>
+            `;
+          },
+        )
+        .join("");
+    };
+
+    const renderTopProficiency = (rows) => {
+      if (!topProficiencyEl) return;
+      if (!rows?.length) {
+        topProficiencyEl.innerHTML =
+          '<tr><td class="px-4 py-4 text-stone-500" colspan="2">No data.</td></tr>';
+        return;
+      }
+
+      const loggedIn = Boolean(getToken());
+
+      topProficiencyEl.innerHTML = rows
+        .map(
+          (r) => {
+            const skillName = escapeHtml(r.skillName);
+            const skillLink = loggedIn
+              ? `<a href="/skills/${escapeHtml(r.skillId)}" class="text-brand-600 hover:text-brand-700 hover:underline">${skillName}</a>`
+              : skillName;
+
+            return `
+              <tr class="hover:bg-stone-50/60">
+                <td class="px-4 py-3 font-medium text-stone-900">${skillLink}</td>
+                <td class="px-4 py-3 text-stone-600 font-mono text-xs">${Number(
+                  r.avgProficiency ?? 0,
+                ).toFixed(1)}</td>
+              </tr>
+            `;
+          },
         )
         .join("");
     };
@@ -138,6 +208,10 @@
         topSkillsEl.innerHTML =
           '<tr><td class="px-4 py-4 text-red-700" colspan="2">Failed to load.</td></tr>';
       }
+      if (topProficiencyEl) {
+        topProficiencyEl.innerHTML =
+          '<tr><td class="px-4 py-4 text-red-700" colspan="2">Failed to load.</td></tr>';
+      }
       if (profDistEl) profDistEl.innerHTML = '<div class="text-sm text-red-700">Failed to load.</div>';
       if (timelineEl) {
         timelineEl.innerHTML =
@@ -166,25 +240,28 @@
 
     (async () => {
       try {
-        const [summaryRes, topRes, distRes, timelineRes] = await Promise.all([
+        const [summaryRes, topRes, topProfRes, distRes, timelineRes] = await Promise.all([
           fetch("/api/dashboard/summary"),
           fetch("/api/dashboard/top-skills?limit=10"),
+          fetch("/api/dashboard/top-proficiency-skills?limit=10"),
           fetch("/api/dashboard/proficiency-dist"),
           fetch("/api/dashboard/version-timeline?limit=30"),
         ]);
 
-        if (!summaryRes.ok || !topRes.ok || !distRes.ok || !timelineRes.ok) {
+        if (!summaryRes.ok || !topRes.ok || !topProfRes.ok || !distRes.ok || !timelineRes.ok) {
           renderError();
           return;
         }
 
         const summary = await summaryRes.json();
         const top = await topRes.json();
+        const topProf = await topProfRes.json();
         const dist = await distRes.json();
         const timeline = await timelineRes.json();
 
         setLatest(summary?.latestVersionId ?? 0);
         renderTopSkills(top);
+        renderTopProficiency(topProf);
         renderProfDist(dist?.dist);
         renderTimeline(timeline);
       } catch {
@@ -277,7 +354,7 @@
 
   // Auth guard: only protect selected UI routes (keeps / public, avoids login loops).
   const guard = async () => {
-    if (!PROTECTED.has(location.pathname)) return;
+    if (!isProtected(location.pathname)) return;
 
     const token = getToken();
     if (!token) {
@@ -456,6 +533,105 @@
     });
   };
 
+  // Profile page wiring
+  const initProfile = () => {
+    if (location.pathname !== "/profile") return;
+
+    const form = document.getElementById("profileForm");
+    const displayName = document.getElementById("profileDisplayName");
+    const email = document.getElementById("profileEmail");
+    const password = document.getElementById("profilePassword");
+    const btn = document.getElementById("profileBtn");
+    const alert = document.getElementById("profileAlert");
+
+    const show = (type, msg) => {
+      if (!alert) return;
+      alert.className =
+        "mt-4 rounded-lg px-4 py-3 text-sm border " +
+        (type === "error"
+          ? "bg-red-50 text-red-700 border-red-100"
+          : "bg-green-50 text-green-700 border-green-100");
+      alert.textContent = msg;
+      alert.classList.remove("hidden");
+    };
+
+    const hide = () => alert && alert.classList.add("hidden");
+
+    // Fetch existing data
+    (async () => {
+      try {
+        const res = await apiFetch("/api/me");
+        if (res.status === 401) {
+          clearToken();
+          toLogin("invalid_token");
+          return;
+        }
+        if (!res.ok) {
+          show("error", "Failed to load profile data.");
+          return;
+        }
+        const data = await res.json();
+        if (displayName) displayName.value = data.display_name || "";
+        if (email) email.value = data.email || "";
+      } catch {
+        show("error", "Network error while loading profile.");
+      }
+    })();
+
+    if (!form) return;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hide();
+
+      const dn = (displayName?.value || "").trim();
+      const em = (email?.value || "").trim();
+      const pw = password?.value || "";
+
+      if (!dn || !em) {
+        show("error", "Display name and email are required.");
+        return;
+      }
+
+      btn && (btn.disabled = true);
+      btn && (btn.textContent = "Saving…");
+
+      try {
+        const res = await apiFetch("/api/me", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: em, displayName: dn, password: pw }),
+        });
+
+        if (res.status === 401) {
+          clearToken();
+          toLogin("invalid_token");
+          return;
+        }
+
+        if (!res.ok) {
+          const msg = await res.text();
+          show("error", msg || "Update failed.");
+          return;
+        }
+
+        const json = await res.json();
+        const token = json?.token || "";
+        if (token) {
+          setToken(token); // Update token if email changed
+          syncAuthUI(); // Update UI
+        }
+
+        show("success", "Profile updated successfully.");
+        if (password) password.value = ""; // Clear password field
+      } catch {
+        show("error", "Network error while updating profile.");
+      } finally {
+        btn && (btn.disabled = false);
+        btn && (btn.textContent = "Save changes");
+      }
+    });
+  };
+
   // Logout: clear localStorage token on submit.
   const initLogout = () => {
     document.addEventListener("submit", (e) => {
@@ -469,6 +645,7 @@
   initLogout();
   initLogin();
   initSignup();
+  initProfile();
   initHomeDashboard();
   initSkillsUpsert();
   syncAuthUI();

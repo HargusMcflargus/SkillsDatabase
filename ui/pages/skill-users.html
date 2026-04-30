@@ -1,0 +1,70 @@
+{{define "title"}}{{.Data.SkillName}} - Users{{end}}
+
+{{define "content"}}
+<div class="space-y-8">
+  <div class="flex items-start justify-between gap-6">
+    <div>
+      <h1 class="text-2xl font-semibold tracking-tight text-stone-900">{{.Data.SkillName}}</h1>
+      <p class="mt-1 text-sm text-stone-500">Users with this skill (latest version)</p>
+    </div>
+    <a href="/" class="text-sm text-stone-500 hover:text-stone-700">← Back to Dashboard</a>
+  </div>
+
+  <div class="rounded-xl border border-stone-200 bg-white">
+    <div class="overflow-hidden rounded-lg border border-stone-100">
+      <table class="w-full text-sm">
+        <thead class="bg-stone-50 text-stone-600">
+          <tr class="text-left">
+            <th class="px-4 py-2.5 font-medium">User</th>
+            <th class="px-4 py-2.5 font-medium">Proficiency</th>
+            <th class="px-4 py-2.5 font-medium">Version</th>
+          </tr>
+        </thead>
+        <tbody id="skillUsersList" class="divide-y divide-stone-100">
+          {{range .Data.Users}}
+          <tr class="hover:bg-stone-50/60">
+            <td class="px-4 py-3">
+              <div class="font-medium text-stone-900">{{.DisplayName}}</div>
+              <div class="text-xs text-stone-500">{{.UserEmail}}</div>
+            </td>
+            <td class="px-4 py-3">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm font-mono text-stone-600">{{derefInt .Proficiency}}</span>
+                <div class="flex gap-0.5">
+                  {{$p := derefInt .Proficiency}}
+                  {{range $i := seq 1 5}}
+                    <div class="w-1.5 h-3 rounded-sm {{if le $i $p}}bg-brand-500{{else}}bg-stone-100{{end}}"></div>
+                  {{end}}
+                </div>
+                {{if .PrevProficiency}}
+                  {{$prev := derefInt .PrevProficiency}}
+                  {{if gt $p $prev}}
+                    <span class="ml-2 text-xs font-mono text-green-600" title="Previously: {{$prev}}">↑ {{$prev}}</span>
+                  {{else if lt $p $prev}}
+                    <span class="ml-2 text-xs font-mono text-red-600" title="Previously: {{$prev}}">↓ {{$prev}}</span>
+                  {{else}}
+                    <span class="ml-2 text-xs font-mono text-stone-400" title="Previously: {{$prev}}">− {{$prev}}</span>
+                  {{end}}
+                {{end}}
+              </div>
+            </td>
+            <td class="px-4 py-3 text-stone-500 font-mono text-xs">{{.Version}}</td>
+          </tr>
+          {{else}}
+          <tr>
+            <td class="px-4 py-6 text-stone-500 text-center" colspan="3">No users found for this skill in the latest version.</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {{if .Data.PrevURL}}
+  <a href="{{.Data.PrevURL}}" class="text-sm text-stone-500 hover:text-stone-700">← Previous</a>
+  {{end}}
+  {{if .Data.NextURL}}
+  <a href="{{.Data.NextURL}}" class="text-sm text-stone-500 hover:text-stone-700 ml-4">Next →</a>
+  {{end}}
+</div>
+{{end}}
