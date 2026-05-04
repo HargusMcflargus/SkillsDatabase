@@ -91,6 +91,9 @@ const (
 	queryLatestVersionID = `
                 SELECT COALESCE(MAX(id), 0) FROM "version"`
 
+	queryAllVersions = `
+                SELECT id FROM "version" ORDER BY id DESC`
+
 	queryCreateVersion = `
                 INSERT INTO "version" DEFAULT VALUES
                 RETURNING id`

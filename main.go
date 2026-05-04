@@ -238,22 +238,51 @@ func (a *App) handleSkillUsersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	skillName := s.Name
 
-	// Get latest version for this skill
-	var version int64
-	err = a.db.QueryRowContext(ctx, queryLatestVersionID).Scan(&version)
-	if err != nil || version == 0 {
+	// Get latest version ID for fallback and general info
+	var latestVersion int64
+	err = a.db.QueryRowContext(ctx, queryLatestVersionID).Scan(&latestVersion)
+	if err != nil || latestVersion == 0 {
 		// No data yet, render empty page
 		a.tmpl.render(w, "skill-users.html", PageData{
 			ActiveNav: "home",
 			Data: map[string]any{
-				"SkillName": skillName,
-				"Users":     []UserSkill{},
+				"SkillName":      skillName,
+				"Users":          []UserSkill{},
+				"CurrentVersion": 0,
 			},
 		})
 		return
 	}
 
-	// Get users for this skill in latest version, sorted by proficiency descending
+	// Parse requested version or default to latest
+	var version int64
+	if vStr := r.URL.Query().Get("version"); vStr != "" {
+		v, err := strconv.ParseInt(vStr, 10, 64)
+		if err == nil {
+			version = v
+		} else {
+			version = latestVersion
+		}
+	} else {
+		version = latestVersion
+	}
+
+	// Get all versions for the dropdown
+	rowsVers, err := a.db.QueryContext(ctx, queryAllVersions)
+	if err != nil {
+		http.Error(w, "query failed", http.StatusInternalServerError)
+		return
+	}
+	defer rowsVers.Close()
+	var allVersions []int64
+	for rowsVers.Next() {
+		var v int64
+		if err := rowsVers.Scan(&v); err == nil {
+			allVersions = append(allVersions, v)
+		}
+	}
+
+	// Get users for this skill in the selected version, sorted by proficiency descending
 	rows, err := a.db.QueryContext(ctx, queryListSkillUsersWithPrevProficiency, skillID, version, limit, offset)
 	if err != nil {
 		http.Error(w, "query failed", http.StatusInternalServerError)
@@ -283,19 +312,22 @@ func (a *App) handleSkillUsersPage(w http.ResponseWriter, r *http.Request) {
 		if prev < 0 {
 			prev = 0
 		}
-		prevURL = fmt.Sprintf("/skills/%s?limit=%d&offset=%d", skillID, limit, prev)
+		prevURL = fmt.Sprintf("/skills/%s?version=%d&limit=%d&offset=%d", skillID, version, limit, prev)
 	}
 	if int64(len(users)) == limit {
-		nextURL = fmt.Sprintf("/skills/%s?limit=%d&offset=%d", skillID, limit, offset+limit)
+		nextURL = fmt.Sprintf("/skills/%s?version=%d&limit=%d&offset=%d", skillID, version, limit, offset+limit)
 	}
 
 	a.tmpl.render(w, "skill-users.html", PageData{
 		ActiveNav: "home",
 		Data: map[string]any{
-			"SkillName": skillName,
-			"Users":     users,
-			"PrevURL":   prevURL,
-			"NextURL":   nextURL,
+			"SkillID":        skillID,
+			"SkillName":      skillName,
+			"Users":          users,
+			"Versions":       allVersions,
+			"CurrentVersion": version,
+			"PrevURL":        prevURL,
+			"NextURL":        nextURL,
 		},
 	})
 }
